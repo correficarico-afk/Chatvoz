@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChatVoz - Realtime</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+        .messages-container::-webkit-scrollbar { width: 4px; }
+        .messages-container::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    </style>
+</head>
+<body class="bg-slate-100 h-screen flex flex-col font-sans">
+
+    <div id="login-screen" class="fixed inset-0 bg-slate-900 flex items-center justify-center z-50 p-4">
+        <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-md text-center">
+            <h1 class="text-2xl font-bold text-slate-800 mb-2">Bem-vindo ao ChatVoz</h1>
+            <p class="text-slate-500 text-sm mb-6">Digite seu nome para entrar</p>
+            <input type="text" id="username-input" placeholder="Seu nome ou apelido" class="w-full px-4 py-3 rounded-xl border border-slate-200 mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <button onclick="login()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 rounded-xl transition-all">Entrar no Chat</button>
+        </div>
+    </div>
+
+    <header class="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between shadow-sm">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center text-white font-bold shadow-md">CV</div>
+            <div>
+                <h2 class="font-bold text-slate-800 leading-tight">ChatVoz App</h2>
+                <p id="user-display-name" class="text-xs text-green-600 font-medium">Conectado como: ...</p>
+            </div>
+        </div>
+        <button onclick="alert('Iniciando chamada...')" class="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition-all shadow-sm">
+            📞 Ligar
+        </button>
+    </header>
+
+    <div class="flex-1 flex overflow-hidden">
+        <aside class="w-full md:w-80 bg-white border-r border-slate-200 flex flex-col" id="sidebar">
+            <div class="p-4 border-b border-slate-100">
+                <h3 class="font-semibold text-slate-700 mb-2">Salas de Conversa</h3>
+                <button onclick="switchChat('grupo_geral', 'Grupo Geral')" id="btn-grupo_geral" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl bg-blue-50 text-blue-600 font-medium text-left transition-all">
+                    <span>👥</span> Grupo Geral
+                </button>
+            </div>
+            <div class="p-4 flex-1 overflow-y-auto">
+                <h3 class="font-semibold text-slate-700 mb-2">Conversas Privadas</h3>
+                <div id="users-list" class="space-y-1">
+                    <p class="text-xs text-slate-400 italic p-2">Nenhum outro usuário online.</p>
+                </div>
+            </div>
+        </aside>
+
+        <main class="flex-1 flex flex-col bg-slate-50 relative">
+            <div class="bg-white border-b border-slate-200 px-6 py-3 flex items-center gap-2">
+                <button onclick="toggleSidebar()" class="md:hidden text-slate-600 mr-2 text-xl">☰</button>
+                <span id="chat-icon">👥</span>
+                <h3 id="current-chat-title" class="font-bold text-slate-800">Grupo Geral</h3>
+            </div>
+
+            <div id="messages-container" class="flex-1 p-6 overflow-y-auto space-y-4 messages-container flex flex-col"></div>
+
+            <div class="p-4 bg-white border-t border-slate-200">
+                <form id="chat-form" class="flex gap-2 max-w-5xl mx-auto">
+                    <input type="text" id="message-input" autocomplete="off" placeholder="Digite sua mensagem..." class="flex-1 px-4 py-3 rounded-xl bg-slate-100 border-none focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-700">
+                    <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-medium transition-all shadow-md">Enviar</button>
+                </form>
+            </div>
+        </main>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getDatabase, ref, push, set, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyBqsPDZdCj3pw0Cs4MinaJuS1vHy_JpSes",
+            authDomain: "chatvoz-c1d84.firebaseapp.com",
+            projectId: "chatvoz-c1d84",
+            storageBucket: "chatvoz-c1d84.firebasestorage.app",
+            messagingSenderId: "423171691238",
+            appId: "1:423171691238:web:4bf52e603aba998b93e127"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+
+        let currentUser = "";
+        let currentChatId = "grupo_geral";
+
+        function escapeHTML(str) {
+            return str.replace(/[&<>'"]/g, tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag));
+        }
+
+        window.login = function() {
+            const input = document.getElementById('username-input');
+            if (!input.value.trim()) return alert("Digite um nome válido.");
+            
+            currentUser = input.value.trim().replace(/[^a-zA-Z0-9 ]/g, "");
+            document.getElementById('user-display-name').innerText = `Conectado como: ${currentUser}`;
+            document.getElementById('login-screen').classList.add('hidden');
+
+            const userRef = ref(db, 'usuarios/' + currentUser);
+            set(userRef, { nome: currentUser, status: "online" });
+
+            listenToMessages();
+            listenToUsers();
+        }
+
+        window.switchChat = function(chatId, title) {
+            currentChatId = chatId;
+            document.getElementById('current-chat-title').innerText = title;
+            document.getElementById('chat-icon').innerText = chatId === 'grupo_geral' ? '👥' : '🔒';
+            listenToMessages();
+        }
+
+        function listenToMessages() {
+            const messagesRef = ref(db, `chats/${currentChatId}/mensagens`);
+            onValue(messagesRef, (snapshot) => {
+                const container = document.getElementById('messages-container');
+                container.innerHTML = "";
+                
+                if (snapshot.exists()) {
+                    snapshot.forEach((childSnapshot) => {
+                        const msg = childSnapshot.val();
+                        const isMe = msg.usuario === currentUser;
+                        const msgDiv = document.createElement('div');
+                        msgDiv.className = `flex flex-col max-w-[75%] ${isMe ? 'self-end items-end' : 'self-start items-start'}`;
+                        msgDiv.innerHTML = `
+                            <span class="text-xs text-slate-500 mb-1 px-1">${escapeHTML(msg.usuario)}</span>
+                            <div class="p-3.5 rounded-2xl text-sm shadow-sm ${isMe ? 'bg-blue-600 text-white rounded-tr-none' : 'bg-white text-slate-800 rounded-tl-none border border-slate-200'}">
+                                ${escapeHTML(msg.texto)}
+                            </div>
+                        `;
+                        container.appendChild(msgDiv);
+                    });
+                    container.scrollTop = container.scrollHeight;
+                }
+            });
+        }
+
+        function listenToUsers() {
+            const usersRef = ref(db, 'usuarios');
+            onValue(usersRef, (snapshot) => {
+                const listContainer = document.getElementById('users-list');
+                listContainer.innerHTML = "";
+                
+                if (snapshot.exists()) {
+                    snapshot.forEach((childSnapshot) => {
+                        const user = childSnapshot.val();
+                        if (user.nome === currentUser) return;
+
+                        const privadoId = [currentUser, user.nome].sort().join("_id_");
+                        const btn = document.createElement('button');
+                        btn.className = "w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-slate-600 hover:bg-slate-50 text-left text-sm font-medium transition-all";
+                        btn.onclick = () => switchChat(privadoId, `Privado com ${user.nome}`);
+                        btn.innerHTML = `<div class="w-2 h-2 rounded-full bg-green-500"></div><span>${escapeHTML(user.nome)}</span>`;
+                        listContainer.appendChild(btn);
+                    });
+                }
+            });
+        }
+
+        document.getElementById('chat-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const input = document.getElementById('message-input');
+            const texto = input.value.trim();
+            if (!texto) return;
+
+            const messagesRef = ref(db, `chats/${currentChatId}/mensagens`);
+            push(messagesRef, {
+                usuario: currentUser,
+                texto: texto
+            });
+            input.value = "";
+        });
+    </script>
+</body>
+</html>
